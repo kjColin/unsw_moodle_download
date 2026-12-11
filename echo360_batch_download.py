@@ -3,6 +3,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from playwright.async_api import async_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from upload_and_clean_videos import VIDEOS_TO_GDRIVE, video_remotes_done  # noqa: E402
+
 CDP = 'http://127.0.0.1:9222'
 REG_PATH = Path('/home/colin/video_sync_registry.json')
 LOCK_PATH = Path('/home/colin/video_sync_registry.lock')
@@ -116,9 +119,10 @@ def is_done_or_pending(course_name, dedup_key):
     data = load_reg()
     for item in data.get('items', []):
         if item.get('dedup_key') == dedup_key and item.get('course_name') == course_name:
-            # Done means on both remotes. Baidu alone no longer counts, which is
-            # what lets a rescan pick up recordings that predate the Drive copy.
-            if item.get('uploaded') and item.get('gdrive_uploaded'):
+            # Done means on every remote videos go to (the uploader's rule).
+            # With videos to Drive as well, Baidu alone does not count — that is
+            # what let a rescan mirror older recordings to Drive.
+            if video_remotes_done(item):
                 return True
             if item.get('downloaded') and item.get('upload_status') in {'pending', 'uploading'}:
                 return True
@@ -336,7 +340,7 @@ def main():
             filename = slug(meta['title']) + f' ({label}).mp4'
             out_path = out_dir / filename
             on_baidu, baidu_dir = baidu_state_for(course_name, stream_key, base_dedup_key, tag)
-            if on_baidu:
+            if on_baidu and VIDEOS_TO_GDRIVE:
                 print('MIRROR_TO_GDRIVE', stream_key)
             baidu_fields = {
                 'uploaded': on_baidu,

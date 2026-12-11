@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Roll through video_sync_registry.json: upload downloaded videos to BOTH
-Baidu Netdisk and Google Drive, verify each, then delete the local copy once
-both remotes hold it — so a failure on either side never loses the only copy."""
+"""Roll through video_sync_registry.json: upload downloaded videos, verify
+the remote copy, then delete the local one — never before every remote the
+video goes to holds a verified copy, so a failed upload never loses the only copy.
+
+Videos go to Baidu only (VIDEOS_TO_GDRIVE below). They went to Drive as well
+until 2026-12: the Drive account turned out to be the 15 GB free tier, and
+~104 GB of recordings put it far over quota. Course materials (small) still
+go to both — see upload_moodle_resources.py."""
 import fcntl, json, os, subprocess, sys, time
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,6 +25,9 @@ COURSE_TERMS = Path('/home/colin/video_pipeline/course_terms.json')
 UNKNOWN_TERM = 'Unsorted'
 # Drive accepts the file but may still be settling; sizes must match exactly.
 SIZE_TOLERANCE = 0
+# False: videos are done once on Baidu. Set True only if the Drive account has
+# room for them (check `rclone about gdrive:`); the dual-remote code is intact.
+VIDEOS_TO_GDRIVE = False
 
 @contextmanager
 def reg_lock():
@@ -66,17 +74,21 @@ def term_for(course_name):
 def gdrive_dir_for(course_name):
     return f'{GDRIVE_BASE}/{term_for(course_name)}/{course_name}/Lectures'
 
+def video_remotes_done(it):
+    """Every remote a video goes to holds a verified copy."""
+    if not it.get('uploaded'):
+        return False
+    return bool(it.get('gdrive_uploaded')) or not VIDEOS_TO_GDRIVE
+
 def needs_work(it):
-    """True while this item still owes an upload to either remote."""
+    """True while this item still owes an upload to a remote it goes to."""
     if not it.get('downloaded'):
         return False
-    return not (it.get('uploaded') and it.get('gdrive_uploaded'))
+    return not video_remotes_done(it)
 
 def safe_to_delete_local(it):
-    """The one rule that protects the only local copy: both remotes verified.
-    Items from before Drive existed carry no gdrive_uploaded, so they fail
-    this check and wait to be mirrored instead of being deleted."""
-    return bool(it.get('uploaded')) and bool(it.get('gdrive_uploaded'))
+    """The one rule that protects the only local copy: every remote verified."""
+    return video_remotes_done(it)
 
 def baidu_mkdir(remote_dir):
     subprocess.run([BAIDU_BIN, 'mkdir', remote_dir], capture_output=True, text=True)
@@ -182,7 +194,7 @@ def push_to_gdrive(it, local_path, course, fname, local_size):
     return True
 
 def main():
-    gdrive_ok, gdrive_why = gdrive_available()
+    gdrive_ok, gdrive_why = gdrive_available() if VIDEOS_TO_GDRIVE else (True, '')
     if not gdrive_ok:
         print(f'GDRIVE_UNAVAILABLE: {gdrive_why}')
         print('Refusing to run: Baidu-only uploads would strand files that can '
@@ -206,7 +218,8 @@ def main():
         print(f'=== [{course}] {fname} ({human(size)})')
 
         baidu_done = push_to_baidu(it, local_path, course, fname)
-        gdrive_done = push_to_gdrive(it, local_path, course, fname, size)
+        gdrive_done = (push_to_gdrive(it, local_path, course, fname, size)
+                       if VIDEOS_TO_GDRIVE else True)
 
         if not (baidu_done and gdrive_done):
             print(f'KEEPING_LOCAL (baidu={baidu_done} gdrive={gdrive_done}) — retried next pass')
@@ -216,7 +229,7 @@ def main():
         # Both remotes verified: this is the only point where the local copy goes.
         fresh = next((x for x in load_reg().get('items', []) if x.get('dedup_key') == dedup_key), {})
         if not safe_to_delete_local(fresh):
-            print('KEEPING_LOCAL: registry does not confirm both remotes')
+            print('KEEPING_LOCAL: registry does not confirm every remote')
             fail += 1
             continue
         try:

@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 import echo360_batch_download as d
+import upload_and_clean_videos as u
 
 
 class RegistryFixture(unittest.TestCase):
@@ -31,6 +32,16 @@ class RegistryFixture(unittest.TestCase):
 
 
 class DoneMeansBothRemotes(RegistryFixture):
+    """While videos also went to Drive (VIDEOS_TO_GDRIVE = True)."""
+    def setUp(self):
+        super().setUp()
+        self._flag = u.VIDEOS_TO_GDRIVE
+        u.VIDEOS_TO_GDRIVE = True
+
+    def tearDown(self):
+        u.VIDEOS_TO_GDRIVE = self._flag
+        super().tearDown()
+
     def test_baidu_only_is_not_done(self):
         """The whole point: 332 Baidu-only recordings must be fetched again."""
         self.write([{'course_name': 'C', 'dedup_key': 'k', 'downloaded': True,
@@ -49,6 +60,34 @@ class DoneMeansBothRemotes(RegistryFixture):
         self.write([{'course_name': 'C', 'dedup_key': 'k', 'downloaded': True,
                      'uploaded': True, 'upload_status': 'done', 'local_path': str(f)}])
         self.assertTrue(d.is_done_or_pending('C', 'k'))
+
+
+class DoneMeansBaiduWhileVideosSkipDrive(RegistryFixture):
+    def setUp(self):
+        super().setUp()
+        self._flag = u.VIDEOS_TO_GDRIVE
+        u.VIDEOS_TO_GDRIVE = False
+
+    def tearDown(self):
+        u.VIDEOS_TO_GDRIVE = self._flag
+        super().tearDown()
+
+    def test_on_baidu_is_done(self):
+        """Otherwise every rescan would re-download all 448 recordings to put them on Drive."""
+        self.write([{'course_name': 'C', 'dedup_key': 'k', 'downloaded': True,
+                     'uploaded': True, 'upload_status': 'done', 'local_path': '/nope'}])
+        self.assertTrue(d.is_done_or_pending('C', 'k'))
+
+    def test_pruned_from_drive_is_done(self):
+        self.write([{'course_name': 'C', 'dedup_key': 'k', 'downloaded': True, 'uploaded': True,
+                     'gdrive_uploaded': False, 'gdrive_status': 'pruned_on_baidu',
+                     'local_path': '/nope'}])
+        self.assertTrue(d.is_done_or_pending('C', 'k'))
+
+    def test_not_on_baidu_is_not_done(self):
+        self.write([{'course_name': 'C', 'dedup_key': 'k', 'downloaded': True,
+                     'uploaded': False, 'upload_status': 'failed', 'local_path': '/nope'}])
+        self.assertFalse(d.is_done_or_pending('C', 'k'))
 
 
 class BaiduStateCarriesOver(RegistryFixture):

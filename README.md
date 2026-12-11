@@ -1,10 +1,24 @@
 # UNSW Moodle → 百度网盘 + Google Drive 视频迁移流水线
 
-Echo360 课程录播（双流：PPT + 摄像头）批量下载 → **同时上传百度网盘和 Google Drive** →
-两边各自校验 → 只有两边都通过才删除本地，
+Echo360 课程录播（双流：PPT + 摄像头）批量下载 → **上传百度网盘** → 校验 → 删除本地；
+课件和总结则同时传百度和 Google Drive。
 下载与上传可并发运行（registry 用 flock 互斥 + 原子写保证一致性）。
 
-## 双传规则（2026-11-19 起）
+## 视频只传百度（2026-12-12 起）
+
+rclone 授权的 Google 账号是免费的 15 GB，不是 Google One 5 TB；448 个视频（104 GB）
+传上去后严重超额。于是：
+
+- `upload_and_clean_videos.py` 的 `VIDEOS_TO_GDRIVE = False`：视频在百度校验通过即算完成，
+  删本地；下载器的"已完成"判断跟着同一个规则走（`video_remotes_done()`），重扫不会为了
+  补 Drive 而重新下载。双传代码保留，Drive 有空间后把开关改回 True 即可恢复下面的规则。
+- 2026-12-12 删除 Drive 上全部 448 个视频前，逐个在百度核对：同课程目录、同上课时间、
+  同一路流、大小误差 <0.5%，448 个一一对应、无重复。百度上 6 月那批用旧文件名
+  （日期在前、摄像头流无后缀），对应的百度路径记在账本的 `baidu_path` 字段，
+  这些条目 `gdrive_status = pruned_on_baidu`。永久删除（不进回收站，回收站也占配额）。
+- Drive 上现在只有课件和总结（约 0.5 GB）。
+
+## 双传规则（2026-11-19 至 2026-12-12；`VIDEOS_TO_GDRIVE = True` 时生效）
 
 - 任一边上传或校验失败 → **保留本地文件**，下一轮重试。绝不在只成功一边时删本地。
 - Drive remote 未配置时上传器直接退出（rc=2），`run_upload_loop.sh` 随之中止，
@@ -69,7 +83,7 @@ COMP6714 的课件不在 Moodle 上，放在 WebCMS3。`webcms_download.py` 用�
 - 只指回 Moodle 的页面（Lecture Videos、Moodle 上的作业）：没有可抓的内容，录播走 Echo360。
 - `/home/colin/webcms_manifest.json` 记录每个文件 hash 对应的本地路径，所以不会重复下载；同名但内容不同的文件会加后缀，不会互相覆盖。
 
-## 只在百度的视频补到 Drive
+## 只在百度的视频补到 Drive（历史；视频已不传 Drive）
 
 `run_gdrive_mirror.sh`：**从 Echo360 重抓而不是从百度下载**——百度非会员实测 0.23 MB/s
 （88 GB 约 4 天半），Echo360 约 13 MB/s（约 2 小时）。下载器的 `baidu_state_for()` 把旧行的
